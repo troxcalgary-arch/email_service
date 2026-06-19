@@ -1,0 +1,60 @@
+# NOTE: This docker-compose.yml is for STANDALONE testing only.
+# In production, the email service integrates with the main app's docker-compose.yml
+# and uses the main app's Redis instance.
+
+services:
+  # Redis for testing (in production, use main app's Redis)
+  redis:
+    image: redis:7-alpine
+    container_name: email-service-redis-dev
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks:
+      - email-dev-network
+
+  # Email Service API (Brevo gateway)
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    container_name: email-service-api
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      BREVO_API_KEY: ${BREVO_API_KEY}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NODE_ENV: ${NODE_ENV:-development}
+    ports:
+      - "${PORT:-3000}:3000"
+    networks:
+      - email-dev-network
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Worker (connects to Redis and calls Email Service API)
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker
+    container_name: email-service-worker
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - api
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      EMAIL_SERVICE_URL: http://api:3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NODE_ENV: ${NODE_ENV:-development}
+    networks:
+      - email-dev-network
+
+networks:
+  email-dev-network:
+    driver: bridge
